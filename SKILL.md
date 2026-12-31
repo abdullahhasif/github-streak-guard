@@ -24,17 +24,18 @@ and—when today's square is still empty—helping them ship a real, meaningful
 
 ### 1. Check Today's Contributions and Streak
 
-Run the bundled helper script [`scripts/check_streak.py`](./scripts/check_streak.py),
-passing the user's IANA timezone via `--tz` (e.g. `Asia/Karachi`,
-`America/New_York`, `UTC`) so local-day contributions are detected accurately
-even when local midnight is ahead of or behind UTC:
+Run the bundled helper script [`scripts/check_streak.py`](./scripts/check_streak.py).
+By default it uses the local system timezone; if the user is in a different
+timezone than the environment (e.g., a UTC cloud VM), pass their IANA timezone
+via `--tz <USER_IANA_TIMEZONE>`:
 
 ```bash
-python3 scripts/check_streak.py --tz <IANA_TIMEZONE> --include-repos --json
+python3 scripts/check_streak.py --include-repos --json
+# Or override timezone when running in a UTC cloud environment:
+python3 scripts/check_streak.py --tz <USER_IANA_TIMEZONE> --include-repos --json
 ```
 
-(If the user's timezone is unknown, pass `--today <YYYY-MM-DD>` instead. Resolve
-the script path relative to this skill's directory.)
+(Resolve the script path relative to this skill's directory.)
 
 ### 2. Report Status Clearly
 
@@ -71,11 +72,11 @@ Once the user picks an option:
      which also counts immediately).
    - `git config user.email` matches an email verified on the user's GitHub
      account (warn the user if it looks like a placeholder or mismatch).
-   - When running in a UTC cloud/container environment, prefix `git commit` with
-     `TZ=<IANA_TIMEZONE>` (e.g., `TZ=Asia/Karachi git commit -m "..."`) so the
-     commit's author date carries the user's local timezone offset and GitHub
-     credits it to the right local day.
+   - If the execution environment's timezone differs from the user's local
+     timezone (e.g., a UTC cloud VM), prefix `git commit` with
+     `TZ=<USER_IANA_TIMEZONE>` so the commit's author date carries the user's
+     local offset and GitHub credits it to their local day.
 3. Commit and push (after confirming with the user if pushing to a shared or
    production repository).
-4. Re-run `check_streak.py --tz <IANA_TIMEZONE>` to confirm today's square is
-   now green.
+4. Re-run `check_streak.py` (with `--tz <USER_IANA_TIMEZONE>` if needed) to
+   confirm today's square is now green.

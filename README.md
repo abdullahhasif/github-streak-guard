@@ -44,11 +44,11 @@ Pair it with `/schedule` in Antigravity (e.g., daily at 9 PM) to get an automati
 You can also run the helper script directly:
 
 ```bash
-# Basic check for the authenticated gh user
-python3 scripts/check_streak.py
+# Basic check (auto-detects your system local timezone)
+python3 scripts/check_streak.py --include-repos
 
-# Check using your local timezone (avoids false negatives before UTC midnight)
-python3 scripts/check_streak.py --tz Asia/Karachi --include-repos
+# Override timezone explicitly (useful in UTC cloud/CI environments)
+python3 scripts/check_streak.py --tz <IANA_TIMEZONE> --include-repos
 
 # Or pass a specific date override
 python3 scripts/check_streak.py --today 2027-01-01 --include-repos

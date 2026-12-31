@@ -252,11 +252,11 @@ def main():
     parser.add_argument("--user", help="GitHub username (defaults to authenticated gh user)")
     parser.add_argument(
         "--tz",
-        help="IANA timezone name (e.g. Asia/Karachi, America/New_York) for local-day checks",
+        help="Optional IANA timezone override (e.g. America/New_York, Europe/London); defaults to system local timezone",
     )
     parser.add_argument(
         "--today",
-        help="Local date in YYYY-MM-DD format (defaults to today in --tz or system local date)",
+        help="Local date in YYYY-MM-DD format (defaults to today in the active timezone)",
     )
     parser.add_argument(
         "--include-repos",
@@ -266,21 +266,23 @@ def main():
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args()
 
-    tz = None
     if args.tz:
         try:
             tz = ZoneInfo(args.tz)
+            tz_label = args.tz
         except ZoneInfoNotFoundError:
             print(f"Error: unknown timezone '{args.tz}'.", file=sys.stderr)
             sys.exit(2)
+    else:
+        local_now = dt.datetime.now().astimezone()
+        tz = local_now.tzinfo
+        tz_label = local_now.tzname() or "local"
 
     try:
         if args.today:
             today = dt.date.fromisoformat(args.today)
-        elif tz:
-            today = dt.datetime.now(tz).date()
         else:
-            today = dt.date.today()
+            today = dt.datetime.now(tz).date()
     except ValueError:
         print(f"Error: invalid --today date '{args.today}', expected YYYY-MM-DD.", file=sys.stderr)
         sys.exit(2)
@@ -299,18 +301,15 @@ def main():
 
     today_str = today.isoformat()
     utc_today_count = days_map.get(today_str, 0)
-    local_window_count = None
-    if tz is not None:
-        local_window_count = fetch_local_day_contributions(login, today, tz)
-        if local_window_count > utc_today_count:
-            days_map[today_str] = local_window_count
+    local_window_count = fetch_local_day_contributions(login, today, tz)
+    if local_window_count > utc_today_count:
+        days_map[today_str] = local_window_count
 
     result = compute_streak(days_map, today)
     result["user"] = login
-    if tz is not None:
-        result["timezone"] = args.tz
-        result["utc_calendar_today_contributions"] = utc_today_count
-        result["local_window_contributions"] = local_window_count
+    result["timezone"] = tz_label
+    result["utc_calendar_today_contributions"] = utc_today_count
+    result["local_window_contributions"] = local_window_count
 
     if args.include_repos:
         result["recent_repos"] = fetch_recent_repos()
@@ -325,9 +324,8 @@ def main():
         "inactive": "EMPTY TODAY (no active streak yet)",
     }[result["status"]]
 
-    tz_suffix = f" ({args.tz})" if args.tz else ""
     print(f"GitHub User: @{login}")
-    print(f"Date:        {result['today']}{tz_suffix}")
+    print(f"Date:        {result['today']} ({tz_label})")
     print(f"Status:      {status_label}")
     print(f"Today:       {result['today_contributions']} contribution(s)")
     print(f"Streak:      {result['current_streak']} day(s)")
