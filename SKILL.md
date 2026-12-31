@@ -71,7 +71,11 @@ Once the user picks an option:
      which also counts immediately).
    - `git config user.email` matches an email verified on the user's GitHub
      account (warn the user if it looks like a placeholder or mismatch).
+   - When running in a UTC cloud/container environment, prefix `git commit` with
+     `TZ=<IANA_TIMEZONE>` (e.g., `TZ=Asia/Karachi git commit -m "..."`) so the
+     commit's author date carries the user's local timezone offset and GitHub
+     credits it to the right local day.
 3. Commit and push (after confirming with the user if pushing to a shared or
    production repository).
-4. Re-run `check_streak.py --today <YYYY-MM-DD>` to confirm today's square is
+4. Re-run `check_streak.py --tz <IANA_TIMEZONE>` to confirm today's square is
    now green.
