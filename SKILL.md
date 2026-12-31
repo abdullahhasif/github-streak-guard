@@ -25,14 +25,16 @@ and—when today's square is still empty—helping them ship a real, meaningful
 ### 1. Check Today's Contributions and Streak
 
 Run the bundled helper script [`scripts/check_streak.py`](./scripts/check_streak.py),
-passing the user's local date (`YYYY-MM-DD`) via `--today` so timezone cutoffs
-match the user's local day:
+passing the user's IANA timezone via `--tz` (e.g. `Asia/Karachi`,
+`America/New_York`, `UTC`) so local-day contributions are detected accurately
+even when local midnight is ahead of or behind UTC:
 
 ```bash
-python3 scripts/check_streak.py --today <YYYY-MM-DD> --include-repos --json
+python3 scripts/check_streak.py --tz <IANA_TIMEZONE> --include-repos --json
 ```
 
-(Resolve the script path relative to this skill's directory.)
+(If the user's timezone is unknown, pass `--today <YYYY-MM-DD>` instead. Resolve
+the script path relative to this skill's directory.)
 
 ### 2. Report Status Clearly
 

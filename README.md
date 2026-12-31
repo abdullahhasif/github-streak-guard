@@ -47,7 +47,10 @@ You can also run the helper script directly:
 # Basic check for the authenticated gh user
 python3 scripts/check_streak.py
 
-# Pass your local date and include recent repositories
+# Check using your local timezone (avoids false negatives before UTC midnight)
+python3 scripts/check_streak.py --tz Asia/Karachi --include-repos
+
+# Or pass a specific date override
 python3 scripts/check_streak.py --today 2027-01-01 --include-repos
 
 # JSON output for scripts or automations

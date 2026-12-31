@@ -6,8 +6,9 @@ import datetime as dt
 import json
 import subprocess
 import sys
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-GRAPHQL_QUERY = """
+CALENDAR_QUERY = """
 query($login: String!, $from: DateTime!, $to: DateTime!) {
   user(login: $login) {
     contributionsCollection(from: $from, to: $to) {
@@ -25,6 +26,40 @@ query($login: String!, $from: DateTime!, $to: DateTime!) {
 }
 """
 
+LOCAL_DAY_QUERY = """
+query($login: String!, $from: DateTime!, $to: DateTime!) {
+  user(login: $login) {
+    contributionsCollection(from: $from, to: $to) {
+      commitContributionsByRepository(maxRepositories: 25) {
+        contributions(first: 25) {
+          nodes { occurredAt commitCount }
+        }
+      }
+      issueContributions(first: 25) {
+        nodes { occurredAt }
+      }
+      pullRequestContributions(first: 25) {
+        nodes { occurredAt }
+      }
+      pullRequestReviewContributions(first: 25) {
+        nodes { occurredAt }
+      }
+      repositoryContributions(first: 25) {
+        nodes { occurredAt }
+      }
+    }
+  }
+}
+"""
+
+CONTRIBUTION_EVENT_TYPES = {
+    "PushEvent",
+    "CreateEvent",
+    "IssuesEvent",
+    "PullRequestEvent",
+    "PullRequestReviewEvent",
+}
+
 
 def run_gh(args):
     try:
@@ -40,6 +75,10 @@ def run_gh(args):
         err = (proc.stderr or proc.stdout).strip()
         return None, err or f"gh exited with code {proc.returncode}"
     return proc.stdout.strip(), None
+
+
+def parse_iso_utc(ts):
+    return dt.datetime.fromisoformat(ts.replace("Z", "+00:00")).astimezone(dt.timezone.utc)
 
 
 def compute_streak(days_map, today):
@@ -94,7 +133,7 @@ def fetch_contributions(login, today):
             "api",
             "graphql",
             "-f",
-            f"query={GRAPHQL_QUERY}",
+            f"query={CALENDAR_QUERY}",
             "-f",
             f"login={login}",
             "-f",
@@ -117,6 +156,76 @@ def fetch_contributions(login, today):
         for day in week["contributionDays"]:
             days_map[day["date"]] = day["contributionCount"]
     return days_map, None
+
+
+def fetch_local_day_contributions(login, today, tz):
+    """Count timestamped contributions occurring within `today` in timezone `tz`.
+
+    GitHub's GraphQL contributionCalendar always buckets days in UTC, which can
+    report 0 for a user's local day between midnight local time and 00:00 UTC.
+    This checks exact timestamps within the user's local day window.
+    """
+    start_local = dt.datetime.combine(today, dt.time.min, tzinfo=tz)
+    end_local = start_local + dt.timedelta(days=1)
+    start_utc = start_local.astimezone(dt.timezone.utc)
+    end_utc = end_local.astimezone(dt.timezone.utc)
+
+    from_str = start_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
+    to_str = (end_utc - dt.timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    gql_count = 0
+    out, err = run_gh(
+        [
+            "api",
+            "graphql",
+            "-f",
+            f"query={LOCAL_DAY_QUERY}",
+            "-f",
+            f"login={login}",
+            "-f",
+            f"from={from_str}",
+            "-f",
+            f"to={to_str}",
+        ]
+    )
+    if not err and out:
+        try:
+            cc = json.loads(out)["data"]["user"]["contributionsCollection"]
+            for field in (
+                "issueContributions",
+                "pullRequestContributions",
+                "pullRequestReviewContributions",
+                "repositoryContributions",
+            ):
+                for node in (cc.get(field) or {}).get("nodes") or []:
+                    ts = parse_iso_utc(node["occurredAt"])
+                    if start_utc <= ts < end_utc:
+                        gql_count += 1
+            for repo_entry in cc.get("commitContributionsByRepository") or []:
+                for node in (repo_entry.get("contributions") or {}).get("nodes") or []:
+                    ts = parse_iso_utc(node["occurredAt"])
+                    if start_utc <= ts < end_utc:
+                        gql_count += int(node.get("commitCount") or 1)
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            pass
+
+    event_count = 0
+    ev_out, ev_err = run_gh(["api", f"users/{login}/events"])
+    if not ev_err and ev_out:
+        try:
+            for ev in json.loads(ev_out):
+                if ev.get("type") not in CONTRIBUTION_EVENT_TYPES:
+                    continue
+                created = ev.get("created_at")
+                if not created:
+                    continue
+                ts = parse_iso_utc(created)
+                if start_utc <= ts < end_utc:
+                    event_count += 1
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+
+    return max(gql_count, event_count)
 
 
 def fetch_recent_repos(limit=10):
@@ -142,8 +251,12 @@ def main():
     parser = argparse.ArgumentParser(description="Check GitHub contribution streak.")
     parser.add_argument("--user", help="GitHub username (defaults to authenticated gh user)")
     parser.add_argument(
+        "--tz",
+        help="IANA timezone name (e.g. Asia/Karachi, America/New_York) for local-day checks",
+    )
+    parser.add_argument(
         "--today",
-        help="Local date in YYYY-MM-DD format (defaults to system local date)",
+        help="Local date in YYYY-MM-DD format (defaults to today in --tz or system local date)",
     )
     parser.add_argument(
         "--include-repos",
@@ -153,8 +266,21 @@ def main():
     parser.add_argument("--json", action="store_true", help="Output JSON")
     args = parser.parse_args()
 
+    tz = None
+    if args.tz:
+        try:
+            tz = ZoneInfo(args.tz)
+        except ZoneInfoNotFoundError:
+            print(f"Error: unknown timezone '{args.tz}'.", file=sys.stderr)
+            sys.exit(2)
+
     try:
-        today = dt.date.fromisoformat(args.today) if args.today else dt.date.today()
+        if args.today:
+            today = dt.date.fromisoformat(args.today)
+        elif tz:
+            today = dt.datetime.now(tz).date()
+        else:
+            today = dt.date.today()
     except ValueError:
         print(f"Error: invalid --today date '{args.today}', expected YYYY-MM-DD.", file=sys.stderr)
         sys.exit(2)
@@ -171,8 +297,20 @@ def main():
         print(f"Error: failed to fetch contributions: {err}", file=sys.stderr)
         sys.exit(1)
 
+    today_str = today.isoformat()
+    utc_today_count = days_map.get(today_str, 0)
+    local_window_count = None
+    if tz is not None:
+        local_window_count = fetch_local_day_contributions(login, today, tz)
+        if local_window_count > utc_today_count:
+            days_map[today_str] = local_window_count
+
     result = compute_streak(days_map, today)
     result["user"] = login
+    if tz is not None:
+        result["timezone"] = args.tz
+        result["utc_calendar_today_contributions"] = utc_today_count
+        result["local_window_contributions"] = local_window_count
 
     if args.include_repos:
         result["recent_repos"] = fetch_recent_repos()
@@ -187,8 +325,9 @@ def main():
         "inactive": "EMPTY TODAY (no active streak yet)",
     }[result["status"]]
 
+    tz_suffix = f" ({args.tz})" if args.tz else ""
     print(f"GitHub User: @{login}")
-    print(f"Date:        {result['today']}")
+    print(f"Date:        {result['today']}{tz_suffix}")
     print(f"Status:      {status_label}")
     print(f"Today:       {result['today_contributions']} contribution(s)")
     print(f"Streak:      {result['current_streak']} day(s)")
